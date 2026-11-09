@@ -7,6 +7,7 @@ const fs = require('fs');
 const Database = require('better-sqlite3');
 const { initializeDb } = require('../server/db/schema');
 const priceService = require('../server/services/priceService');
+const marketPriceCache = require('../server/services/marketPriceCache');
 
 function addDaysIso(dateIso, days) {
   const d = new Date(`${dateIso}T00:00:00.000Z`);
@@ -51,7 +52,7 @@ describe('Updater price source regressions', () => {
     delete require.cache[require.resolve('../server/services/updater')];
   });
 
-  function seedInvestment({ name, assetType, ticker }) {
+  function seedInvestment({ name, assetType, ticker, buyDate = null }) {
     const portfolio = db.prepare('INSERT INTO portfolios (name) VALUES (?)').run('P1');
     const inv = db.prepare(
       `INSERT INTO investments (name, asset_type, ticker_symbol, is_active, exclude_from_tracking)
@@ -61,8 +62,8 @@ describe('Updater price source regressions', () => {
     db.prepare(
       `INSERT INTO transactions
        (investment_id, portfolio_id, transaction_type, transaction_date, units, amount, price_per_unit, fees)
-       VALUES (?, ?, 'BUY', date('now','-10 day'), 10, 10000, 1000, 0)`
-    ).run(inv.lastInsertRowid, portfolio.lastInsertRowid);
+       VALUES (?, ?, 'BUY', COALESCE(?, date('now','-10 day')), 10, 10000, 1000, 0)`
+     ).run(inv.lastInsertRowid, portfolio.lastInsertRowid, buyDate);
 
     return {
       investmentId: Number(inv.lastInsertRowid),
@@ -165,6 +166,93 @@ describe('Updater price source regressions', () => {
       { portfolio_id: openPortfolioId, total_units: 10, current_value: 1050, realized_proceeds: 0 },
     ]);
   });
+
+  const cashFlowGapScenarios = [
+    {
+      name: 'weekend across the UTC/IST date boundary',
+      clock: '2026-11-08T20:00:00.000Z',
+      runDate: '2026-11-09',
+      baselineDate: '2026-11-06',
+      transactionDate: '2026-11-08',
+      source: 'LOCF',
+    },
+    {
+      name: 'market holiday with a LIVE-labelled row',
+      clock: '2026-11-06T06:00:00.000Z',
+      runDate: '2026-11-06',
+      baselineDate: '2026-11-04',
+      transactionDate: '2026-11-05',
+      source: 'LIVE',
+      holiday: true,
+    },
+    {
+      name: 'trading-day LOCF gap',
+      clock: '2026-11-06T06:00:00.000Z',
+      runDate: '2026-11-06',
+      baselineDate: '2026-11-04',
+      transactionDate: '2026-11-05',
+      source: 'LOCF',
+    },
+  ];
+
+  const cashFlowGapCases = cashFlowGapScenarios.flatMap((scenario) =>
+    ['SELL', 'BUY'].map((transactionType) => ({ ...scenario, transactionType }))
+  );
+
+  for (const scenario of cashFlowGapCases) {
+    const { transactionType } = scenario;
+    it(`offsets a ${transactionType} over a ${scenario.name}`, async (context) => {
+      context.mock.timers.enable({ apis: ['Date'], now: new Date(scenario.clock) });
+      context.mock.method(marketPriceCache, 'upsertInvestmentPriceSeries', () => {});
+      context.mock.method(marketPriceCache, 'getInvestmentSeries', () => []);
+      delete require.cache[require.resolve('../server/services/updater')];
+      ({ updateAllPrices } = require('../server/services/updater'));
+      const { investmentId, portfolioId } = seedInvestment({
+        name: 'Cash flow gap',
+        assetType: 'INDIAN_STOCK',
+        ticker: 'CASH-GAP.NS',
+        buyDate: '2026-10-01',
+      });
+      const { runDate, transactionDate, baselineDate } = scenario;
+      if (scenario.holiday) {
+        db.prepare(`
+          INSERT OR REPLACE INTO market_holidays (date, description, year)
+          VALUES (?, 'Regression test holiday', 2026)
+        `).run(transactionDate);
+      }
+      const remainingUnits = transactionType === 'SELL' ? 6 : 14;
+      db.prepare(`
+        INSERT INTO transactions
+          (investment_id, portfolio_id, transaction_type, transaction_date, units, amount, price_per_unit, fees)
+        VALUES (?, ?, ?, ?, 4, 4000, 1000, 10)
+      `).run(investmentId, portfolioId, transactionType, transactionDate);
+      const insertDaily = db.prepare(`
+        INSERT INTO investment_metrics_daily
+          (investment_id, portfolio_id, date, price_per_unit, total_units, current_value,
+           invested_amount, profit_loss, price_source)
+        VALUES (?, ?, ?, 1000, ?, ?, 10000, 0, ?)
+      `);
+      insertDaily.run(investmentId, portfolioId, baselineDate, 10, 10000, 'LIVE');
+      insertDaily.run(investmentId, portfolioId, transactionDate, remainingUnits, remainingUnits * 1000, scenario.source);
+      stockPriceMock = async () => ({
+        price: 1001,
+        officialClose: 1001,
+        change: 1,
+        changePercent: 0.1,
+        date: runDate,
+      });
+
+      const result = await updateAllPrices(db, { assetTypes: ['INDIAN_STOCK'] });
+      assert.equal(Number(result.errorCount || 0), 0);
+      const row = db.prepare(`
+        SELECT current_value, day_change FROM investment_metrics_daily
+        WHERE investment_id = ? AND portfolio_id = ? AND date = ?
+      `).get(investmentId, portfolioId, runDate);
+      assert.ok(row);
+      assert.equal(Number(row.current_value), remainingUnits * 1001);
+      assert.equal(Number(row.day_change), remainingUnits);
+    });
+  }
 
   it('does not fabricate stale provider-date LIVE rows for Indian stocks', async () => {
     const { investmentId, portfolioId } = seedInvestment({

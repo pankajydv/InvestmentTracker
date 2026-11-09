@@ -412,7 +412,7 @@ async function updateAllPrices(db, options = {}) {
     LIMIT 120
   `);
 
-  const getNetFlowTodayPortfolio = db.prepare(`
+  const getNetFlowSinceBaselinePortfolio = db.prepare(`
     SELECT COALESCE(SUM(CASE
       WHEN transaction_type IN (${toSqlInList(EXTERNAL_CASH_IN_TYPES)}) THEN COALESCE(amount, 0)
       WHEN transaction_type IN (${toSqlInList(EXTERNAL_CASH_OUT_TYPES)}) THEN -COALESCE(amount, 0)
@@ -420,7 +420,8 @@ async function updateAllPrices(db, options = {}) {
       ELSE 0
     END), 0) AS net_flow
     FROM transactions
-    WHERE investment_id = ? AND portfolio_id = ? AND date(transaction_date) = ?
+    WHERE investment_id = ? AND portfolio_id = ?
+      AND date(transaction_date) > ? AND date(transaction_date) <= ?
   `);
 
   const getDistinctPortfolios = db.prepare(`
@@ -440,11 +441,11 @@ async function updateAllPrices(db, options = {}) {
     ORDER BY date(transaction_date) ASC, id ASC
   `);
 
-  // Bond coupon income on a specific date (for total-return day_change adjustment)
-  const getBondIncomeToday = db.prepare(`
+  const getBondIncomeSinceBaseline = db.prepare(`
     SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS income
     FROM transactions
-    WHERE investment_id = ? AND portfolio_id = ? AND date(transaction_date) = ?
+    WHERE investment_id = ? AND portfolio_id = ?
+      AND date(transaction_date) > ? AND date(transaction_date) <= ?
       AND transaction_type = 'INTEREST'
   `);
 
@@ -793,12 +794,14 @@ async function updateAllPrices(db, options = {}) {
       });
 
       const prevValue = Number(previousRow?.current_value || 0);
-      const netFlowToday = Number(getNetFlowTodayPortfolio.get(inv.id, pid, asOfDate)?.net_flow || 0);
-      const bondIncomeToday = inv.asset_type === 'BOND'
-        ? Number(getBondIncomeToday.get(inv.id, pid, asOfDate)?.income || 0)
+      const netFlowSinceBaseline = previousRow
+        ? Number(getNetFlowSinceBaselinePortfolio.get(inv.id, pid, previousRow.date, asOfDate)?.net_flow || 0)
+        : 0;
+      const bondIncomeSinceBaseline = previousRow && inv.asset_type === 'BOND'
+        ? Number(getBondIncomeSinceBaseline.get(inv.id, pid, previousRow.date, asOfDate)?.income || 0)
         : 0;
       const dayChange = previousRow
-        ? (currentValue - prevValue - netFlowToday + bondIncomeToday)
+        ? (currentValue - prevValue - netFlowSinceBaseline + bondIncomeSinceBaseline)
         : 0;
 
       const existingRow = getExistingDailyRowByScopeDate.get(inv.id, pid, asOfDate);
