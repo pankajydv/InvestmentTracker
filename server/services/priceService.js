@@ -2473,7 +2473,7 @@ async function fetchSGBLivePrice(symbol) {
   if (!cleanSymbol) throw new Error('SGB symbol is required');
 
   const url = (
-    'https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi' +
+    'https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi' +
     `?functionName=getSymbolData&marketType=N&series=GB&symbol=${encodeURIComponent(cleanSymbol)}`
   );
 
@@ -2482,7 +2482,7 @@ async function fetchSGBLivePrice(symbol) {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124',
         Accept: 'application/json',
-        Referer: `https://www.nseindia.com/get-quotes/bonds?symbol=${encodeURIComponent(cleanSymbol)}`,
+        Referer: `https://www.nseindia.in/get-quotes/bonds?symbol=${encodeURIComponent(cleanSymbol)}`,
       },
     }, (res) => {
       if (res.statusCode !== 200) {

@@ -119,6 +119,8 @@ Why this order:
 
 ## Scheduler and Compliance
 
+SGB live quotes and historical prices use NSE's `www.nseindia.in` API domain, including the historical session handshake.
+
 Scheduler windows (IST, `Asia/Kolkata`; run only when `ENABLE_SCHEDULER=true`):
 
 - 9:35 AM–4:35 PM hourly (weekdays): Indian stocks + SGB + MF/NPS + Foreign Stock pre-market

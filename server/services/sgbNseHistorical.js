@@ -2,7 +2,7 @@
 // Usage: getSGBNseHistoricalPrices(symbol, fromDate, toDate)
 // Returns: Map<YYYY-MM-DD, closePrice>
 //
-// API: https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi
+// API: https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi
 //   ?functionName=getHistoricalTradeData&symbol=<SYM>&series=GB
 //   &fromDate=DD-MM-YYYY&toDate=DD-MM-YYYY&csv=true
 //
@@ -23,7 +23,7 @@ async function getNSECookie() {
   if (_nseCookie && Date.now() < _nseCookieExpiry) return _nseCookie;
   return new Promise((resolve, reject) => {
     const req = https.request({
-      hostname: 'www.nseindia.com',
+      hostname: 'www.nseindia.in',
       path: '/api/marketStatus',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124',
@@ -124,12 +124,12 @@ async function fetchHistoricalTradeDataChunk(symbol, fromDate, toDate, onLog) {
 
   return new Promise((resolve, reject) => {
     const req = https.request({
-      hostname: 'www.nseindia.com',
+      hostname: 'www.nseindia.in',
       path,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124',
         'Accept': 'application/json, text/plain, */*',
-        'Referer': `https://www.nseindia.com/get-quotes/bonds?symbol=${encodeURIComponent(symbol)}`,
+        'Referer': `https://www.nseindia.in/get-quotes/bonds?symbol=${encodeURIComponent(symbol)}`,
         'Cookie': cookie,
       },
     }, res => {
