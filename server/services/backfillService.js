@@ -1,4 +1,4 @@
-const https = require('https');
+const https = require('./providerHttp');
 const {
   fetchDividendEventsForRange,
   fetchHistoricalOHLC,

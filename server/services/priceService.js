@@ -7,8 +7,8 @@
  * - PPF/PF: Government-set interest rates (manual)
  */
 
-const https = require('https');
-const http = require('http');
+const https = require('./providerHttp');
+const { fetchWithTimeout, REQUEST_TIMEOUT_MS } = https;
 const { PDFParse } = require('pdf-parse');
 const { fetchUsdInrNseHistoricalRaw } = require('./fxNseHistorical');
 const {
@@ -818,7 +818,9 @@ async function fetchStockPrice(symbol, options = {}) {
     // Fall back to yahoo-finance2 library
     try {
       const yf = await getYahooFinance();
-      const quote = await yf.quote(symbol);
+      const quote = await yf.quote(symbol, {}, {
+        fetchOptions: { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      });
       return {
         price: quote.regularMarketPrice,
         currency: quote.currency,
@@ -1300,7 +1302,12 @@ async function fetchSbiForexCardPdfSnapshot() {
   if (sbiForexPdfSnapshotPromise) return sbiForexPdfSnapshotPromise;
 
   sbiForexPdfSnapshotPromise = (async () => {
-    const parser = new PDFParse({ url: SBI_FOREX_CARD_PDF_URL });
+    const response = await fetchWithTimeout(SBI_FOREX_CARD_PDF_URL);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`SBI FOREX PDF returned HTTP ${response.status}`);
+    }
+    const parser = new PDFParse({ data: new Uint8Array(await response.arrayBuffer()) });
     try {
       const result = await parser.getText();
       const snapshot = parseSbiForexPdfSnapshot(result?.text || '');
@@ -1322,9 +1329,10 @@ async function fetchSbiForexCardPdfSnapshot() {
       return snapshot;
     } finally {
       try { await parser.destroy(); } catch (_) {}
-      sbiForexPdfSnapshotPromise = null;
     }
-  })();
+  })().finally(() => {
+    sbiForexPdfSnapshotPromise = null;
+  });
 
   return sbiForexPdfSnapshotPromise;
 }
@@ -1335,7 +1343,9 @@ async function loadSbiTTBuyRatesByDate() {
 
   const promise = new Promise((resolve, reject) => {
     https.get(SBI_TT_BUY_CSV_URL, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+      res.on('error', reject);
       if (res.statusCode !== 200) {
+        res.resume();
         reject(new Error(`SBI TT Buy CSV returned ${res.statusCode}`));
         return;
       }
@@ -1359,7 +1369,6 @@ async function loadSbiTTBuyRatesByDate() {
           reject(err);
         }
       });
-      res.on('error', reject);
     }).on('error', reject);
   }).then((byDate) => {
     sbiFxRatesByDateCache = byDate;
@@ -2368,17 +2377,22 @@ function _fetchChartEvents(symbol, period1, period2, splitsOnly) {
 function resolveAmfiCodeByISIN(isins) {
   const isinSet = new Set(Array.isArray(isins) ? isins : [isins]);
 
-  function fetchWithRedirect(url) {
+  function fetchWithRedirect(url, redirectsRemaining = 5) {
     return new Promise((resolve, reject) => {
       https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+        res.on('error', reject);
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          fetchWithRedirect(res.headers.location).then(resolve, reject);
+          res.resume();
+          if (redirectsRemaining === 0) {
+            reject(new Error('AMFI NAV download exceeded redirect limit'));
+            return;
+          }
+          fetchWithRedirect(new URL(res.headers.location, url).href, redirectsRemaining - 1).then(resolve, reject);
           return;
         }
         let data = '';
         res.on('data', chunk => data += chunk);
         res.on('end', () => resolve(data));
-        res.on('error', reject);
       }).on('error', reject);
     });
   }
@@ -2567,13 +2581,14 @@ function parseNpsDateToIso(dateStr) {
 
 async function fetchNpsJson(pathname) {
   const url = `https://npsnav.in${pathname}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/json',
       'User-Agent': 'InvestmentTracker/1.0 (+https://localhost)',
     },
   });
   if (!res.ok) {
+    await res.body?.cancel();
     throw new Error(`NPSNAV request failed (${res.status}) for ${pathname}`);
   }
   return res.json();

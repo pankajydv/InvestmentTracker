@@ -1,4 +1,4 @@
-const https = require('https');
+const https = require('./providerHttp');
 const { getDb } = require('../db/schema');
 
 function fetchYahooOhlcvRange(symbol, startDate, endDate) {

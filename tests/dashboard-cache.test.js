@@ -78,6 +78,25 @@ test('snapshot warm failure does not prevent version publication', async () => {
   db.close();
 });
 
+test('scheduler releases its cycle lock even when version publication throws', async (context) => {
+  const snapshots = require('../server/services/dashboardSnapshotService');
+  const schedulerPath = require.resolve('../server/services/scheduler');
+  const cachedScheduler = require.cache[schedulerPath];
+  context.mock.method(snapshots, 'bumpDataVersion', () => {
+    throw new Error('version publication failed');
+  });
+  delete require.cache[schedulerPath];
+  const { runSchedulerCycle } = require(schedulerPath);
+  const db = { prepare() { throw new Error('cycle failed'); } };
+
+  try {
+    await assert.rejects(runSchedulerCycle(db, 'first failure'), /version publication failed/);
+    await assert.rejects(runSchedulerCycle(db, 'next attempt'), /version publication failed/);
+  } finally {
+    require.cache[schedulerPath] = cachedScheduler;
+  }
+});
+
 test('client cache decisions distinguish valid, stale, and offline versions', async () => {
   const moduleUrl = pathToFileURL(path.join(__dirname, '../client/src/utils/dashboardSummaryCache.js')).href;
   const { resolveDashboardCacheState } = await import(moduleUrl);
