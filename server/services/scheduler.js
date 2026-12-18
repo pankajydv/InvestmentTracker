@@ -531,7 +531,7 @@ function fetchStockSeriesFromSource(symbol, startDate, endDate) {
   const p2 = Math.floor(to.getTime() / 1000);
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?period1=${p1}&period2=${p2}&interval=1d`;
 
-  const https = require('https');
+  const https = require('./providerHttp');
   return new Promise((resolve, reject) => {
     https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
       let data = '';
@@ -1306,8 +1306,11 @@ async function runSchedulerCycle(db, label, options = {}) {
   } finally {
     // Publish one new version only after the complete cycle has stopped mutating
     // dashboard inputs. This also invalidates caches after partial failures.
-    await publishDashboardVersion(db, label);
-    isSchedulerCycleRunning = false;
+    try {
+      await publishDashboardVersion(db, label);
+    } finally {
+      isSchedulerCycleRunning = false;
+    }
   }
 }
 

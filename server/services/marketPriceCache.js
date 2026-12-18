@@ -1,6 +1,6 @@
 const { getDb } = require('../db/schema');
 const { getMarketHolidays, getWeekends } = require('./holidays/marketHolidayService');
-const https = require('https');
+const https = require('./providerHttp');
 const { logAppInfo } = require('./appLogger');
 
 let db = null;

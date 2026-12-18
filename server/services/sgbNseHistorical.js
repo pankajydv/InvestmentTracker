@@ -10,7 +10,7 @@
 // endpoint which is capped at 70 rows per call). The range is still split into
 // 1-year windows as a conservative guard against any server-side date range limits.
 
-const https = require('https');
+const https = require('./providerHttp');
 const { hydrateHistoricalPriceSeries } = require('./marketPriceCache');
 
 const delay = ms => new Promise(r => setTimeout(r, ms));
@@ -30,6 +30,7 @@ async function getNSECookie() {
         'Accept': 'application/json',
       },
     }, res => {
+      res.on('error', reject);
       res.resume(); // drain body
       res.on('end', () => {
         _nseCookie = (res.headers['set-cookie'] || []).map(c => c.split(';')[0]).join('; ');
@@ -133,6 +134,7 @@ async function fetchHistoricalTradeDataChunk(symbol, fromDate, toDate, onLog) {
         'Cookie': cookie,
       },
     }, res => {
+      res.on('error', reject);
       if (res.statusCode !== 200) {
         res.resume();
         return reject(new Error(`HTTP ${res.statusCode} for ${symbol} ${fromDate}→${toDate}`));

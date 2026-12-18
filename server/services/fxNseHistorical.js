@@ -1,4 +1,4 @@
-const https = require('https');
+const https = require('./providerHttp');
 const { hydrateHistoricalPriceSeries } = require('./marketPriceCache');
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,6 +18,7 @@ async function getNseCookie() {
         'Accept': 'application/json',
       },
     }, (res) => {
+      res.on('error', reject);
       res.resume();
       res.on('end', () => {
         nseCookie = (res.headers['set-cookie'] || []).map((value) => value.split(';')[0]).join('; ');
@@ -109,6 +110,7 @@ async function fetchUsdInrCsvChunk(fromDate, toDate, onLog) {
         'Cookie': cookie,
       },
     }, (res) => {
+      res.on('error', reject);
       if (res.statusCode !== 200) {
         res.resume();
         reject(new Error(`HTTP ${res.statusCode} for USDINR ${fromDate}→${toDate}`));
